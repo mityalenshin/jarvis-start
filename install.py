@@ -1,0 +1,133 @@
+"""Install the assigned Jarvis release in its dedicated Ubuntu environment."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from getpass import getpass
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+SITE = "https://salebott.lenshin.tech/jarvis-install/v1"
+PUBLIC = "https://github.com/mityalenshin/jarvis-start"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def call(action, code, key, **args):
+    pub = key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
+    signed = dict(action=action, invite=hashlib.sha256(code.encode()).hexdigest(),
+                  public=pub, time=int(time.time()), nonce=secrets.token_hex(16), **args)
+    message = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
+    payload = dict(invite=code, signed=signed, signature=key.sign(message).hex())
+    request = urllib.request.Request(SITE + "/api/" + action, json.dumps(payload).encode(),
+                                     {"Content-Type": "application/json"})
+    return urllib.request.build_opener(NoRedirect()).open(request, timeout=120)
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        out.write(data)
+    os.replace(out.name, path)
+
+
+def checkout(work, release, code, key):
+    version = release["version"]
+    archive = work / "kit.tar.gz"
+    digest = hashlib.sha256()
+    with call("download", code, key, version=version) as src, archive.open("wb") as out:
+        while piece := src.read(1024 * 1024):
+            digest.update(piece)
+            out.write(piece)
+    if digest.hexdigest() != release["sha256"]:
+        raise ValueError("Контрольная сумма выпуска не совпала. Повтори установку.")
+    prefix = "jarvis-life-" + version
+    with tarfile.open(archive, "r:gz") as kit:
+        for entry in kit.getmembers():
+            parts = Path(entry.name).parts
+            if not parts or parts[0] != prefix or ".." in parts or not (entry.isfile() or entry.isdir()):
+                raise ValueError("Недопустимый путь в архиве.")
+        kit.extractall(work, filter="data")
+    root = work / prefix
+    entries = json.loads((root / "library/catalog.json").read_text())
+    base = [r for r in entries if r["default"] == "base"]
+    selected = json.loads((root / "base-selection.json").read_text())
+    if [[r["id"], r["name"]] for r in base] != selected or len(selected) != 84:
+        raise ValueError("Состав выпуска расходится с 84 позициями выбора.")
+    for row in base:
+        if row.get("path") and not (root / "library" / row["path"] / "SKILL.md").is_file():
+            raise ValueError("В выпуске отсутствует методика " + row["name"])
+    print(f"Проверен выпуск {version}. Выбрано в базу {len(base)}. По запросу доступны {len(entries)-len(base)} позиций каталога.", flush=True)
+    return root
+
+
+def run(args, state):
+    key_path = state / "device.key"
+    if not key_path.exists():
+        save(key_path, Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()))
+    key = Ed25519PrivateKey.from_private_bytes(key_path.read_bytes())
+    credential = state / "invitation"
+    if credential.exists():
+        code = credential.read_text().strip()
+    else:
+        code = (sys.stdin.readline() if args.stdin else getpass("Код приглашения: ")).strip()
+    with call("activate", code, key) as response:
+        release = json.load(response)
+    save(credential, code.encode())
+    with tempfile.TemporaryDirectory() as work:
+        root = checkout(Path(work), release, code, key)
+        if args.check:
+            return
+        def report(step):
+            with call("report", code, key, step=step, version=release["version"]) as response:
+                json.load(response)
+        report("installing")
+        try:
+            subprocess.run(["bash", "install.sh"], cwd=root, check=True)
+        except subprocess.CalledProcessError:
+            report("setup-error")
+            raise
+        report("accounts-pending")
+    print("Открой проект «Начать с этой папки» и напиши «Привет».")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stdin", action="store_true", help="Прочитать код из стандартного ввода.")
+    parser.add_argument("--check", action="store_true", help="Активировать и проверить архив без установки.")
+    args = parser.parse_args()
+    if not args.check:
+        osinfo = Path("/etc/os-release").read_text()
+        if 'VERSION_ID="24.04"' not in osinfo or "ID=ubuntu" not in osinfo or os.geteuid() != 0:
+            parser.exit(1, "Запусти установщик в выделенной Ubuntu 24.04 с sudo.\n")
+        if Path("/proc/1/comm").read_text().strip() != "systemd":
+            parser.exit(1, "Для запуска служб сначала включи systemd в этой Ubuntu.\n")
+    os.umask(0o077)
+    state = Path(os.environ.get("JARVIS_TEST_STATE", Path.home() / ".local/state/jarvis-purchase")) if args.check else Path("/var/lib/jarvis-purchase")
+    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        with (state / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            run(args, state)
+    except urllib.error.HTTPError as error:
+        if error.code == 403:
+            parser.exit(1, "Сервер отклонил код или подпись. Проверь код и время; если код уже активирован на другом устройстве, нужен новый.\n")
+        parser.exit(1, f"Служба выдачи вернула HTTP {error.code}. Повтори из того же окружения.\n")
+
+
+if __name__ == "__main__":
+    main()
