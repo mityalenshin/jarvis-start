@@ -1,9 +1,12 @@
 ﻿[CmdletBinding()]
-param([switch]$CodeFromStdin)
+param(
+    [switch]$CodeFromStdin,
+    [Parameter(ValueFromPipeline=$true)][string]$InvitationFromPipe
+)
 $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 if ($CodeFromStdin) {
-    $invitation = if ($MyInvocation.ExpectingInput) { $input | Select-Object -First 1 } else { [Console]::ReadLine() }
+    $invitation = if ($PSBoundParameters.ContainsKey("InvitationFromPipe")) { $InvitationFromPipe } else { [Console]::ReadLine() }
 }
 $codex = Get-Command codex.exe -ErrorAction SilentlyContinue
 if ($codex) { $env:JARVIS_CODEX = $codex.Source }
