@@ -65,7 +65,8 @@ def checkout(work, release, code, key):
     entries = json.loads((root / "library/catalog.json").read_text())
     base = [r for r in entries if r["default"] == "base"]
     selected = json.loads((root / "base-selection.json").read_text())
-    if [[r["id"], r["name"]] for r in base] != selected or len(selected) != 84:
+    delivered = sorted((r["id"], r["name"]) for r in base)
+    if delivered != sorted(map(tuple, selected)) or len({r[0] for r in selected}) != 84:
         raise ValueError("Состав выпуска расходится с 84 позициями выбора.")
     for row in base:
         if row.get("path") and not (root / "library" / row["path"] / "SKILL.md").is_file():

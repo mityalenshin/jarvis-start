@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([switch]$CodeFromStdin)
 $ErrorActionPreference = 'Stop'
 $distro = 'Jarvis-Life'
