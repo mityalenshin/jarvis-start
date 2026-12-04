@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 if ($CodeFromStdin) {
     $invitation = if ($PSBoundParameters.ContainsKey("InvitationFromPipe")) { $InvitationFromPipe } else { [Console]::ReadLine() }
+    if ([string]::IsNullOrWhiteSpace($invitation)) {
+        throw 'Код не поступил через стандартный ввод. Повтори передачу кода.'
+    }
 }
 $codex = Get-Command codex.exe -ErrorAction SilentlyContinue
 if ($codex) { $env:JARVIS_CODEX = $codex.Source }
@@ -49,8 +52,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить ко�
 $flags = @('--desktop')
 if ($CodeFromStdin) { $flags += '--stdin' }
 if ($CodeFromStdin) {
-    $invitation | & $runner -X utf8 (Join-Path $PSScriptRoot 'install.py') @flags
+    $start = New-Object System.Diagnostics.ProcessStartInfo
+    $start.FileName = $runner
+    $script = Join-Path $PSScriptRoot 'install.py'
+    $start.Arguments = '-X utf8 "' + $script + '" --desktop --stdin'
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $process = [System.Diagnostics.Process]::Start($start)
+    $process.StandardInput.WriteLine($invitation)
+    $process.StandardInput.Close()
+    $process.WaitForExit()
+    $installExit = $process.ExitCode
+    $process.Dispose()
 } else {
     & $runner -X utf8 (Join-Path $PSScriptRoot 'install.py') @flags
+    $installExit = $LASTEXITCODE
 }
-if ($LASTEXITCODE -ne 0) { throw 'Установка прервалась. Продолжи под тем же пользователем Windows.' }
+if ($installExit -ne 0) { throw 'Установка прервалась. Продолжи под тем же пользователем Windows.' }
