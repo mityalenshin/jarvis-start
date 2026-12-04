@@ -99,9 +99,9 @@ def run(args, state):
     key = Ed25519PrivateKey.from_private_bytes(key_path.read_bytes())
     credential = state / "invitation"
     if credential.exists():
-        code = credential.read_text(encoding="utf-8").strip()
+        code = credential.read_text(encoding="utf-8-sig").strip()
     else:
-        code = (sys.stdin.readline() if args.stdin else getpass("Код приглашения: ")).strip()
+        code = (sys.stdin.readline() if args.stdin else getpass("Код приглашения: ")).strip().removeprefix("\ufeff").strip()
     with call("activate", code, key) as response:
         release = json.load(response)
     save(credential, code.encode())
