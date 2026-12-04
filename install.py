@@ -135,7 +135,8 @@ def run(args, state):
             report("setup-error")
             raise
         report("accounts-pending")
-    print("Открой проект «Начать с этой папки» и напиши «Привет».")
+    if not args.desktop:
+        print("Открой проект «Начать с этой папки» и напиши «Привет».")
 
 
 def main():
