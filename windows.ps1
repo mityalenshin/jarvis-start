@@ -1,29 +1,53 @@
 ﻿[CmdletBinding()]
 param([switch]$CodeFromStdin)
 $ErrorActionPreference = 'Stop'
-$distro = 'Jarvis-Life'
-$wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue
-if (-not $wsl) { throw 'Включите WSL 2 по инструкции Microsoft в README. После перезагрузки продолжите эту же установку.' }
-$names = @(& wsl.exe --list --quiet 2>$null | ForEach-Object { ($_ -replace "`0",'').Trim() })
-$state = Join-Path $env:LOCALAPPDATA 'Jarvis-Life-Setup'
-$marker = Join-Path $state 'wsl-owner'
-if ($names -contains $distro -and !(Test-Path -LiteralPath $marker)) { throw 'Имя Jarvis-Life занято другой средой. Существующая среда сохранена.' }
-if ($names -notcontains $distro) {
-    $help = (& wsl.exe --help | Out-String) -replace "`0",''
-    if ($help -notmatch '--name') { throw 'Для отдельной среды нужен актуальный WSL 2. Обновите WSL командой wsl --update и повторите.' }
-    New-Item -ItemType Directory -Force $state | Out-Null
-    New-Item -ItemType File -Force $marker | Out-Null
-    & wsl.exe --install Ubuntu-24.04 --name $distro --no-launch
-    if ($LASTEXITCODE -ne 0) { throw 'Подготовка WSL ещё не завершена. Если Windows запросила перезагрузку, продолжите после неё.' }
-}
-$linuxPath = (& wsl.exe -d $distro -u root -- wslpath -a "$PSScriptRoot") -join ''
-if ($LASTEXITCODE -ne 0 -or !( $linuxPath.Trim().StartsWith('/') )) { throw 'WSL не смог открыть папку загрузчика.' }
-$guest = $linuxPath.Trim() + '/guest.sh'
+$env:PYTHONUTF8 = '1'
 if ($CodeFromStdin) {
-    $code = [Console]::ReadLine()
-    $code | & wsl.exe -d $distro -u root -- bash $guest --stdin
-} else {
-    & wsl.exe -d $distro -u root -- bash $guest
+    $invitation = if ($MyInvocation.ExpectingInput) { $input | Select-Object -First 1 } else { [Console]::ReadLine() }
 }
-if ($LASTEXITCODE -ne 0) { throw 'Установка остановилась. Для продолжения запустите её снова в той же среде.' }
-Write-Host 'Первый чат: wsl.exe -d Jarvis-Life -u jarvis --cd "/home/jarvis/Старт/Начать с этой папки" -- codex'
+$codex = Get-Command codex.exe -ErrorAction SilentlyContinue
+if ($codex) { $env:JARVIS_CODEX = $codex.Source }
+if (!$env:JARVIS_CODEX) {
+    $apps = Get-AppxPackage | Where-Object { $_.Name -match 'OpenAI.*(Codex|ChatGPT)' }
+    foreach ($app in $apps) {
+        $tool = Get-ChildItem -LiteralPath $app.InstallLocation -Recurse -Filter codex.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($tool) { $env:JARVIS_CODEX = $tool.FullName; break }
+    }
+}
+if (!$env:JARVIS_CODEX -or !(Test-Path -LiteralPath $env:JARVIS_CODEX -PathType Leaf)) {
+    throw 'Открой локальный Codex, в котором хочешь установить Джарвиса. Установщик должен найти codex.exe из этого приложения до ввода кода.'
+}
+$env:PATH = (Split-Path -Parent $env:JARVIS_CODEX) + ';' + $env:PATH
+$python = $null
+function Find-Python {
+    foreach ($candidate in @('py.exe','python.exe',(Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\python.exe'))) {
+        $exe = Get-Command $candidate -ErrorAction SilentlyContinue
+        if (!$exe -or $exe.Source -like '*\Microsoft\WindowsApps\python.exe') { continue }
+        $opt = @()
+        if ($candidate -eq 'py.exe') { $opt += '-3.12' }
+        $found = & $exe.Source @opt -c 'import sys; assert sys.version_info[:2] == (3,12); print(sys.executable)' 2>$null
+        if ($LASTEXITCODE -eq 0 -and $found) { return $found }
+    }
+}
+$python = Find-Python
+if (!$python) {
+    & winget.exe install --id Python.Python.3.12 --exact --source winget --scope user --accept-package-agreements --accept-source-agreements
+    $python = Find-Python
+    if (!$python) { throw 'Установи Python 3.12 для своего пользователя и повтори установку. Код пока не использован.' }
+}
+$dir = Join-Path $env:LOCALAPPDATA 'Jarvis-Life\bootstrap'
+$runner = Join-Path $dir 'Scripts\python.exe'
+if (!(Test-Path -LiteralPath $runner)) {
+    & $python -m venv $dir
+    if ($LASTEXITCODE -ne 0) { throw 'Не удалось подготовить загрузчик.' }
+}
+& $runner -m pip install --disable-pip-version-check --require-hashes -r (Join-Path $PSScriptRoot 'activation.lock')
+if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить компоненты загрузчика. Код пока не использован.' }
+$flags = @('--desktop')
+if ($CodeFromStdin) { $flags += '--stdin' }
+if ($CodeFromStdin) {
+    $invitation | & $runner -X utf8 (Join-Path $PSScriptRoot 'install.py') @flags
+} else {
+    & $runner -X utf8 (Join-Path $PSScriptRoot 'install.py') @flags
+}
+if ($LASTEXITCODE -ne 0) { throw 'Установка прервалась. Продолжи под тем же пользователем Windows.' }

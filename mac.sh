@@ -1,18 +1,25 @@
 #!/bin/bash
-set -Eeuo pipefail
-command -v multipass >/dev/null || { echo "Установи Multipass для macOS по ссылке из README, затем продолжи."; exit 1; }
-vm=jarvis-life
-marker="$HOME/Library/Application Support/Jarvis Life/setup/multipass-owner"
-if multipass info "$vm" >/dev/null 2>&1; then
-    [[ -f "$marker" ]] || { echo "Имя jarvis-life уже занято. Эта машина сохранена."; exit 1; }
-    multipass start "$vm"
-else
-    mkdir -p "$(dirname "$marker")"
-    touch "$marker"
-    multipass launch 24.04 --name "$vm" --cpus 3 --memory 8G --disk 60G
-fi
+set -euo pipefail
+export PYTHONUTF8=1
 src=$(cd "$(dirname "$0")" && pwd)
-work=$(multipass exec "$vm" -- mktemp -d)
-multipass transfer "$src/guest.sh" "$src/install.py" "$vm:$work/"
-multipass exec "$vm" -- sudo bash "$work/guest.sh" "$@"
-echo 'Первый чат: multipass shell jarvis-life, затем sudo -iu jarvis и codex -C "/home/jarvis/Старт/Начать с этой папки"'
+if ! command -v codex >/dev/null; then
+  for binary in /Applications/{ChatGPT,Codex}.app/Contents/Resources/{codex,codex-cli/bin/codex}; do
+    if [[ -x "$binary" ]]; then export PATH="$(dirname "$binary"):$PATH"; break; fi
+  done
+fi
+command -v codex >/dev/null || { echo 'Открой локальный Codex, в котором хочешь установить Джарвиса.'; exit 1; }
+runner="$HOME/Library/Application Support/Jarvis-Life/bootstrap/bin/python"
+if [[ ! -x "$runner" ]]; then
+  if command -v python3.12 >/dev/null; then
+    python3.12 -m venv "${runner%/bin/python}"
+  elif command -v uv >/dev/null; then
+    uv venv --seed --python 3.12 "${runner%/bin/python}"
+  elif command -v brew >/dev/null; then
+    brew install python@3.12
+    "$(brew --prefix python@3.12)/bin/python3.12" -m venv "${runner%/bin/python}"
+  else
+    echo 'Установи Python 3.12 для macOS с python.org и продолжи. Код пока не использован.'; exit 1
+  fi
+fi
+"$runner" -m pip install --disable-pip-version-check --require-hashes -r "$src/activation.lock"
+exec "$runner" -X utf8 "$src/install.py" --desktop "$@"

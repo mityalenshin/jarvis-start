@@ -1,6 +1,7 @@
-"""Install the assigned Jarvis release in its dedicated Ubuntu environment."""
+"""Install the assigned Jarvis release into the selected computer."""
 import argparse
-import fcntl
+import shutil
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -38,6 +39,19 @@ def call(action, code, key, **args):
     return urllib.request.build_opener(NoRedirect()).open(request, timeout=120)
 
 
+@contextmanager
+def install_lock(path):
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def save(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         out.write(data)
@@ -57,14 +71,16 @@ def checkout(work, release, code, key):
     prefix = "jarvis-life-" + version
     with tarfile.open(archive, "r:gz") as kit:
         for entry in kit.getmembers():
+            if "\\" in entry.name or ":" in entry.name:
+                raise ValueError("Недопустимый путь в архиве.")
             parts = Path(entry.name).parts
             if not parts or parts[0] != prefix or ".." in parts or not (entry.isfile() or entry.isdir()):
                 raise ValueError("Недопустимый путь в архиве.")
         kit.extractall(work, filter="data")
     root = work / prefix
-    entries = json.loads((root / "library/catalog.json").read_text())
+    entries = json.loads((root / "library/catalog.json").read_text(encoding="utf-8"))
     base = [r for r in entries if r["default"] == "base"]
-    selected = json.loads((root / "base-selection.json").read_text())
+    selected = json.loads((root / "base-selection.json").read_text(encoding="utf-8"))
     delivered = sorted((r["id"], r["name"]) for r in base)
     if delivered != sorted(map(tuple, selected)) or len({r[0] for r in selected}) != 84:
         raise ValueError("Состав выпуска расходится с 84 позициями выбора.")
@@ -83,7 +99,7 @@ def run(args, state):
     key = Ed25519PrivateKey.from_private_bytes(key_path.read_bytes())
     credential = state / "invitation"
     if credential.exists():
-        code = credential.read_text().strip()
+        code = credential.read_text(encoding="utf-8").strip()
     else:
         code = (sys.stdin.readline() if args.stdin else getpass("Код приглашения: ")).strip()
     with call("activate", code, key) as response:
@@ -98,8 +114,24 @@ def run(args, state):
                 json.load(response)
         report("installing")
         try:
-            subprocess.run(["bash", "install.sh"], cwd=root, check=True)
-        except subprocess.CalledProcessError:
+            if args.desktop:
+                if not (root / "app/native_setup.py").is_file():
+                    raise RuntimeError("Приглашению назначен старый выпуск. Нужен выпуск с установкой в профиль Codex.")
+                releases = state / "releases"
+                releases.mkdir(exist_ok=True)
+                dest = releases / release["version"]
+                if not dest.exists():
+                    with tempfile.TemporaryDirectory(dir=releases) as temp:
+                        staged = Path(temp) / "kit"
+                        shutil.copytree(root, staged)
+                        (staged / ".archive-sha256").write_text(release["sha256"])
+                        staged.rename(dest)
+                if (dest / ".archive-sha256").read_text() != release["sha256"]:
+                    raise ValueError("В папке выпуска уже находится другая версия.")
+                subprocess.run([sys.executable, "-X", "utf8", dest / "app/native_setup.py"], check=True)
+            else:
+                subprocess.run(["bash", "install.sh"], cwd=root, check=True)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
             report("setup-error")
             raise
         report("accounts-pending")
@@ -109,20 +141,25 @@ def run(args, state):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stdin", action="store_true", help="Прочитать код из стандартного ввода.")
+    parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--check", action="store_true", help="Активировать и проверить архив без установки.")
     args = parser.parse_args()
-    if not args.check:
-        osinfo = Path("/etc/os-release").read_text()
+    if not args.check and not args.desktop:
+        osinfo = Path("/etc/os-release").read_text(encoding="utf-8")
         if 'VERSION_ID="24.04"' not in osinfo or "ID=ubuntu" not in osinfo or os.geteuid() != 0:
             parser.exit(1, "Запусти установщик в выделенной Ubuntu 24.04 с sudo.\n")
-        if Path("/proc/1/comm").read_text().strip() != "systemd":
+        if Path("/proc/1/comm").read_text(encoding="utf-8").strip() != "systemd":
             parser.exit(1, "Для запуска служб сначала включи systemd в этой Ubuntu.\n")
     os.umask(0o077)
     state = Path(os.environ.get("JARVIS_TEST_STATE", Path.home() / ".local/state/jarvis-purchase")) if args.check else Path("/var/lib/jarvis-purchase")
+    if args.desktop:
+        if sys.platform not in {"darwin", "win32"}:
+            parser.exit(1, "Выберите локальный Codex на Windows или macOS.\n")
+        parent = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / "Library/Application Support"
+        state = parent / "Jarvis-Life" / "purchase"
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        with (state / "lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with install_lock(state / "lock"):
             run(args, state)
     except urllib.error.HTTPError as error:
         if error.code == 403:
