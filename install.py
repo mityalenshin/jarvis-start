@@ -19,7 +19,7 @@ from getpass import getpass
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-SITE = "https://salebott.lenshin.tech/jarvis-install/v1"
+SITE = "https://jarvis.antonova.site/jarvis-install/v1"
 PUBLIC = "https://github.com/mityalenshin/jarvis-start"
 
 
