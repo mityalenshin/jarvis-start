@@ -77,7 +77,14 @@ def checkout(work, release, code, key):
             parts = Path(entry.name).parts
             if not parts or parts[0] != prefix or ".." in parts or not (entry.isfile() or entry.isdir()):
                 raise ValueError("Недопустимый путь в архиве.")
-        kit.extractall(work, filter="data")
+        # tarfile's data filter deliberately ignores archived directory modes.
+        # The private temporary parent protects the download; its code subtree
+        # needs normal directory modes when copied for the server's jarvis user.
+        previous_mask = os.umask(0o022)
+        try:
+            kit.extractall(work, filter="data")
+        finally:
+            os.umask(previous_mask)
     root = work / prefix
     entries = json.loads((root / "library/catalog.json").read_text(encoding="utf-8"))
     base = [r for r in entries if r["default"] == "base"]
