@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [switch]$CodeFromStdin,
+    [switch]$FinishPlugins,
     [Parameter(ValueFromPipeline=$true)][string]$InvitationFromPipe
 )
 $ErrorActionPreference = 'Stop'
@@ -11,14 +12,16 @@ if ($CodeFromStdin) {
         throw 'Код не поступил через стандартный ввод. Повтори передачу кода.'
     }
 }
-$codex = Get-Command codex.exe -ErrorAction SilentlyContinue
-if ($codex) { $env:JARVIS_CODEX = $codex.Source }
 if (!$env:JARVIS_CODEX) {
     $apps = Get-AppxPackage | Where-Object { $_.Name -match 'OpenAI.*(Codex|ChatGPT)' }
     foreach ($app in $apps) {
         $tool = Get-ChildItem -LiteralPath $app.InstallLocation -Recurse -Filter codex.exe -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($tool) { $env:JARVIS_CODEX = $tool.FullName; break }
     }
+}
+if (!$env:JARVIS_CODEX) {
+    $codex = Get-Command codex.exe -ErrorAction SilentlyContinue
+    if ($codex) { $env:JARVIS_CODEX = $codex.Source }
 }
 if (!$env:JARVIS_CODEX -or !(Test-Path -LiteralPath $env:JARVIS_CODEX -PathType Leaf)) {
     throw 'Открой локальный Codex, в котором хочешь установить Джарвиса. Установщик должен найти codex.exe из этого приложения до ввода кода.'
@@ -50,12 +53,14 @@ if (!(Test-Path -LiteralPath $runner)) {
 & $runner -m pip install --disable-pip-version-check --require-hashes -r (Join-Path $PSScriptRoot 'activation.lock')
 if ($LASTEXITCODE -ne 0) { throw 'Не удалось установить компоненты загрузчика. Код пока не использован.' }
 $flags = @('--desktop')
+if ($FinishPlugins) { $flags += '--finish-plugins' }
 if ($CodeFromStdin) { $flags += '--stdin' }
 if ($CodeFromStdin) {
     $start = New-Object System.Diagnostics.ProcessStartInfo
     $start.FileName = $runner
     $script = Join-Path $PSScriptRoot 'install.py'
     $start.Arguments = '-X utf8 "' + $script + '" --desktop --stdin'
+    if ($FinishPlugins) { $start.Arguments += ' --finish-plugins' }
     $start.UseShellExecute = $false
     $start.RedirectStandardInput = $true
     $process = [System.Diagnostics.Process]::Start($start)

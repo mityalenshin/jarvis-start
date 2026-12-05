@@ -113,13 +113,25 @@ def run(args, state):
     with call("activate", code, key) as response:
         release = json.load(response)
     save(credential, code.encode())
+    def report(step):
+        with call("report", code, key, step=step, version=release["version"]) as response:
+            json.load(response)
+    def finish_desktop():
+        from finish_plugins import finish
+        if not finish(state / "plugins.json")["ready"]:
+            report("plugins-error")
+            raise SystemExit(3)
+    if getattr(args, "finish_plugins", False):
+        dest = state / "releases" / release["version"]
+        if (dest / ".archive-sha256").read_text() != release["sha256"]:
+            raise ValueError("Сначала завершите установку назначенного выпуска.")
+        finish_desktop()
+        report("accounts-pending")
+        return
     with tempfile.TemporaryDirectory() as work:
         root = checkout(Path(work), release, code, key)
         if args.check:
             return
-        def report(step):
-            with call("report", code, key, step=step, version=release["version"]) as response:
-                json.load(response)
         report("installing")
         try:
             if args.desktop:
@@ -137,6 +149,7 @@ def run(args, state):
                 if (dest / ".archive-sha256").read_text() != release["sha256"]:
                     raise ValueError("В папке выпуска уже находится другая версия.")
                 subprocess.run([sys.executable, "-X", "utf8", dest / "app/native_setup.py"], check=True)
+                finish_desktop()
             else:
                 # The root-only invitation state keeps umask 077. Runtime
                 # packages must also be readable by the installed jarvis user.
@@ -154,7 +167,10 @@ def main():
     parser.add_argument("--stdin", action="store_true", help="Прочитать код из стандартного ввода.")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--check", action="store_true", help="Активировать и проверить архив без установки.")
+    parser.add_argument("--finish-plugins", action="store_true", help="После входа в приложение завершить только плагины, сохранив установленную базу.")
     args = parser.parse_args()
+    if args.finish_plugins and (not args.desktop or args.check):
+        parser.error("--finish-plugins используется только вместе с --desktop, без --check.")
     if not args.check and not args.desktop:
         osinfo = Path("/etc/os-release").read_text(encoding="utf-8")
         if 'VERSION_ID="24.04"' not in osinfo or "ID=ubuntu" not in osinfo or os.geteuid() != 0:

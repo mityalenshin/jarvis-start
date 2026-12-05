@@ -2,10 +2,14 @@
 set -euo pipefail
 export PYTHONUTF8=1
 src=$(cd "$(dirname "$0")" && pwd)
-if ! command -v codex >/dev/null; then
-  for binary in /Applications/{ChatGPT,Codex}.app/Contents/Resources/{codex,codex-cli/bin/codex}; do
-    if [[ -x "$binary" ]]; then export PATH="$(dirname "$binary"):$PATH"; break; fi
+if [[ -z ${JARVIS_CODEX:-} ]]; then
+  for binary in /Applications/{ChatGPT,Codex}.app/Contents/Resources/{codex-cli/bin/codex,codex} "$HOME"/Applications/{ChatGPT,Codex}.app/Contents/Resources/{codex-cli/bin/codex,codex}; do
+    if [[ -x "$binary" ]]; then export JARVIS_CODEX="$binary"; break; fi
   done
+fi
+if [[ -n ${JARVIS_CODEX:-} ]]; then
+  [[ -x "$JARVIS_CODEX" ]] || { echo 'Не найден CLI приложения из JARVIS_CODEX.'; exit 1; }
+  export PATH="$(dirname "$JARVIS_CODEX"):$PATH"
 fi
 command -v codex >/dev/null || { echo 'Открой локальный Codex, в котором хочешь установить Джарвиса.'; exit 1; }
 runner="$HOME/Library/Application Support/Jarvis-Life/bootstrap/bin/python"
