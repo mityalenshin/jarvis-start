@@ -131,7 +131,9 @@ def run(args, state):
                     raise ValueError("В папке выпуска уже находится другая версия.")
                 subprocess.run([sys.executable, "-X", "utf8", dest / "app/native_setup.py"], check=True)
             else:
-                subprocess.run(["bash", "install.sh"], cwd=root, check=True)
+                # The root-only invitation state keeps umask 077. Runtime
+                # packages must also be readable by the installed jarvis user.
+                subprocess.run(["bash", "-c", "umask 022; exec bash install.sh"], cwd=root, check=True)
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError):
             report("setup-error")
             raise
