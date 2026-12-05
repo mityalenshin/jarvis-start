@@ -35,7 +35,8 @@ def call(action, code, key, **args):
     message = json.dumps(signed, sort_keys=True, separators=(",", ":")).encode()
     payload = dict(invite=code, signed=signed, signature=key.sign(message).hex())
     request = urllib.request.Request(SITE + "/api/" + action, json.dumps(payload).encode(),
-                                     {"Content-Type": "application/json"})
+                                     {"Content-Type": "application/json",
+                                      "User-Agent": "JarvisInstaller/1.0 (+https://github.com/mityalenshin/jarvis-start)"})
     return urllib.request.build_opener(NoRedirect()).open(request, timeout=120)
 
 
@@ -164,6 +165,8 @@ def main():
             run(args, state)
     except urllib.error.HTTPError as error:
         if error.code == 403:
+            if "application/json" not in error.headers.get("Content-Type", ""):
+                parser.exit(1, "Сетевой шлюз службы выдачи отклонил запрос. Это не результат проверки твоего кода; передай ошибку организатору.\n")
             parser.exit(1, "Сервер отклонил код или подпись. Проверь код и время; если код уже активирован на другом устройстве, нужен новый.\n")
         parser.exit(1, f"Служба выдачи вернула HTTP {error.code}. Повтори из того же окружения.\n")
 
